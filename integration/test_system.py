@@ -43,13 +43,7 @@ def wait_for(description, check, timeout=180):
                 print(f'OK: {description}', flush=True)
                 return last
 
-        except (
-            URLError,
-            TimeoutError,
-            ConnectionError,
-            RemoteDisconnected,
-            AssertionError,
-        ) as exc:
+        except (OSError, URLError, AssertionError) as exc:
             last = str(exc)
             print(f'Waiting: {last}', flush=True)
 
