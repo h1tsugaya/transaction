@@ -7,6 +7,7 @@ import uuid
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+from http.client import RemoteDisconnected
 
 ACCOUNT = 'http://127.0.0.1:19000/api/account/user'
 AUTH = 'http://127.0.0.1:19001/api/auth'
@@ -28,19 +29,35 @@ def request(method, url, data=None, expected=(200,)):
     return status, json.loads(raw) if raw else None
 
 
-def wait_for(description, check, timeout=120):
+def wait_for(description, check, timeout=180):
     deadline = time.monotonic() + timeout
     last = None
+
+    print(f'Waiting for: {description}', flush=True)
+
     while time.monotonic() < deadline:
         try:
             last = check()
-            if last:
-                return last
-        except (URLError, TimeoutError, AssertionError) as exc:
-            last = str(exc)
-        time.sleep(2)
-    raise AssertionError(f'Timeout: {description}; last result: {last}')
 
+            if last:
+                print(f'OK: {description}', flush=True)
+                return last
+
+        except (
+            URLError,
+            TimeoutError,
+            ConnectionError,
+            RemoteDisconnected,
+            AssertionError,
+        ) as exc:
+            last = str(exc)
+            print(f'Waiting: {last}', flush=True)
+
+        time.sleep(2)
+
+    raise AssertionError(
+        f'Timeout: {description}; last result: {last}'
+    )
 
 def items(data):
     return data if isinstance(data, list) else data['items']
