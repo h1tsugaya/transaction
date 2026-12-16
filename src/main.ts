@@ -66,4 +66,7 @@ async function bootstrap() {
   );
 }
 
-bootstrap();
+bootstrap().catch((error: unknown) => {
+  console.error('Failed to start Transaction service:', error);
+  process.exit(1);
+});
