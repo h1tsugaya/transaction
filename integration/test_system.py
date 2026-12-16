@@ -81,7 +81,7 @@ def login(login_name):
     # Both route spellings occurred in the educational project's earlier versions.
     status, data = request('POST', AUTH + '/login', payload, expected=(200, 201, 404))
     if status == 404:
-        _, data = request('POST', AUTH + '/sign-in', payload, expected=(200, 201))
+        _, data = request('POST', AUTH + '/v1/login', payload, expected=(200, 201))
     return data
 
 
