@@ -1,0 +1,12 @@
+
+name: Transaction
+
+on: workflow_dispatch
+
+jobs:
+  stage_dev:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Hello
+        run: echo "Hello"
