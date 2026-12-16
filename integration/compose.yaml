@@ -1,0 +1,147 @@
+# Disposable CI stack. These credentials are for tests only.
+x-db: &db
+  DB_TYPE: postgres
+  DB_HOST: postgres
+  DB_PORT: '5432'
+  DB_USERNAME: postgres
+  DB_PASSWORD: ci_test_only_password
+  DB_LOGGING: 'false'
+  DB_ENTITIES: dist/**/*.entity.js
+  DB_MIGRATIONS: dist/module/database/migrations/*.js
+  DB_MIGRATIONS_RUN: 'false'
+  DB_MIGRATIONS_TABLE_NAME: database_migrations
+x-redis: &redis
+  REDIS_HOST: redis
+  REDIS_PORT: '6379'
+  REDIS_PASSWORD: ci_test_only_redis
+x-account: &account
+  <<: [*db, *redis]
+  SERVICE_NAME: account
+  NODE_ENV: local
+  HTTP_HOST: localhost
+  HTTP_BIND_HOST: '0.0.0.0'
+  HTTP_PORT: '9000'
+  HTTP_PREFIX: /api/account
+  HTTP_VERSION: '1'
+  DB_DATABASE: account-db
+  KAFKA_CLIENT_ID: account
+  KAFKA_CONSUMER_GROUP_ID: account-consumer
+  KAFKA_CLIENT_BROKERS: kafka:9092
+x-transaction: &transaction
+  <<: *db
+  SERVICE_NAME: transaction
+  NODE_ENV: local
+  HTTP_HOST: localhost
+  HTTP_BIND_HOST: '0.0.0.0'
+  HTTP_PORT: '9002'
+  HTTP_PREFIX: /api/transaction
+  HTTP_VERSION: '1'
+  DB_DATABASE: transaction-db
+  KAFKA_CLIENT_ID: transaction
+  KAFKA_CONSUMER_GROUP_ID: transaction-consumer
+  KAFKA_CLIENT_BROKERS: kafka:9092
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ci_test_only_password
+      POSTGRES_DB: postgres
+    volumes:
+      - ./init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U postgres']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDISCLI_AUTH: ci_test_only_redis
+    command: ['redis-server', '--requirepass', 'ci_test_only_redis']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 3s
+      timeout: 5s
+      retries: 40
+  kafka-permissions:
+    image: apache/kafka:3.9.1
+    user: '0:0'
+    entrypoint: ['/bin/sh', '-ec']
+    command: ['chown -R 1000:1000 /tmp/kraft-combined-logs && chmod u+rwx /tmp/kraft-combined-logs']
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+  kafka:
+    image: apache/kafka:3.9.1
+    hostname: kafka
+    environment:
+      KAFKA_NODE_ID: '1'
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: '1'
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: '1'
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: '0'
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_LOG_DIRS: /tmp/kraft-combined-logs
+      CLUSTER_ID: 4L6g3nShT-eMCtK--X86sw
+    volumes:
+      - kafka_data:/tmp/kraft-combined-logs
+    depends_on:
+      kafka-permissions:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ['CMD-SHELL', '/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --list']
+      interval: 5s
+      timeout: 15s
+      retries: 35
+      start_period: 20s
+  kafka-init:
+    image: apache/kafka:3.9.1
+    entrypoint: ['/bin/sh', '-ec']
+    command:
+      - |
+        for topic in TransactionSaved BalanceChanged; do
+          /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:9092 --create --if-not-exists --topic "$$topic" --partitions 1 --replication-factor 1
+        done
+  account-migration:
+    image: ${DOCKER_USER:?Set DOCKER_USER}/book-account-migration:1.0
+    environment: *account
+  transaction-migration:
+    image: ${DOCKER_USER:?Set DOCKER_USER}/book-transaction-migration:1.0
+    environment: *transaction
+  account:
+    image: ${DOCKER_USER:?Set DOCKER_USER}/book-account:1.0
+    environment: *account
+    ports: ['127.0.0.1:19000:9000']
+  auth:
+    image: ${DOCKER_USER:?Set DOCKER_USER}/book-auth:1.0
+    environment:
+      <<: *redis
+      SERVICE_NAME: auth
+      NODE_ENV: local
+      HTTP_HOST: localhost
+      HTTP_BIND_HOST: '0.0.0.0'
+      HTTP_PORT: '9001'
+      HTTP_PREFIX: /api/auth
+      HTTP_VERSION: '1'
+      ACCOUNT_URL: http://account:9000/api/account
+      JWT_ALG: HS256
+      JWT_ACCESS_SECRET: ci-only-access-secret-not-for-production-1234567890
+      JWT_REFRESH_SECRET: ci-only-refresh-secret-not-for-production-1234567890
+      JWT_ACCESS_EXP: 1h
+      JWT_REFRESH_EXP: 24h
+      JWT_ACCESS_EXPIRES: 1h
+      JWT_REFRESH_EXPIRES: 24h
+    ports: ['127.0.0.1:19001:9001']
+  transaction:
+    image: ${DOCKER_USER:?Set DOCKER_USER}/book-transaction:1.0
+    environment: *transaction
+    ports: ['127.0.0.1:19002:9002']
+volumes:
+  kafka_data:

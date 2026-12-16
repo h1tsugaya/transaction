@@ -1,0 +1,64 @@
+name: Microservices Integration Tests
+on:
+  workflow_dispatch:
+    inputs:
+      docker_user:
+        description: Docker Hub username (owner of book-* images)
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 25
+    env:
+      DOCKER_USER: ${{ inputs.docker_user }}
+      COMPOSE_PROJECT_NAME: ci-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+      - name: Validate Docker Hub username
+        run: |
+          [[ "$DOCKER_USER" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+      - name: Login to Docker Hub (if token configured)
+        env:
+          DOCKER_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKER_TOKEN" ]; then
+            printf '%s' "$DOCKER_TOKEN" | docker login -u "$DOCKER_USER" --password-stdin
+          fi
+      - name: Pull published microservice images
+        run: docker compose -f integration/compose.yaml pull
+      - name: Start PostgreSQL, Redis and Kafka
+        run: |
+          docker compose -f integration/compose.yaml up -d --wait --wait-timeout 240 postgres redis kafka
+      - name: Create Kafka topics
+        run: docker compose -f integration/compose.yaml run --rm --no-deps kafka-init
+      - name: Run database migrations
+        run: |
+          docker compose -f integration/compose.yaml run --rm --no-deps account-migration
+          docker compose -f integration/compose.yaml run --rm --no-deps transaction-migration
+      - name: Start Account, Auth and Transaction
+        run: docker compose -f integration/compose.yaml up -d account auth transaction
+      - name: Run eight integration tests
+        run: |
+          set -o pipefail
+          python3 -u integration/test_system.py 2>&1 | tee integration-results.txt
+      - name: Collect logs
+        if: always()
+        run: |
+          docker compose -f integration/compose.yaml ps -a > integration-containers.txt || true
+          docker compose -f integration/compose.yaml logs --no-color > integration-docker.log 2>&1 || true
+      - name: Upload test results and logs
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: integration-results
+          path: |
+            integration-results.txt
+            integration-containers.txt
+            integration-docker.log
+      - name: Stop disposable environment
+        if: always()
+        run: docker compose -f integration/compose.yaml down -v --remove-orphans
